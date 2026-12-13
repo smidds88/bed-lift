@@ -137,6 +137,24 @@ details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line
       <select id="opfmt"><option value="two">2 bytes [op, 00]</option><option value="one">1 byte [op]</option></select>
     </label>
   </div>
+  <style>
+  .sweep{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+  .sweep h3{margin:0 0 6px;font-size:18px}
+  #swNow{font:800 40px/1.1 ui-monospace,Menlo,monospace;margin:8px 0 2px}
+  #swTxt{color:var(--mute);font-size:14px;min-height:20px}
+  #swMoved{background:var(--acc)!important;color:#22192c;border:0!important}
+  </style>
+  <div class="sweep">
+    <h3>Find the lift command</h3>
+    <p class="note">Sends every command code in turn for 1.5 seconds each, with a stop in between, while you watch the bed. As soon as the mattress moves, tap <b>It moved</b>. Codes that reset settings or overwrite saved positions are skipped. A full sweep takes about 10 minutes. Stay by the bed with nothing on or under it.</p>
+    <div id="swNow">--</div>
+    <div id="swTxt">Connect first, then press Start.</div>
+    <div class="btns" style="margin-top:10px">
+      <button id="swStart" type="button">Start sweep</button>
+      <button id="swMoved" type="button" disabled>It moved</button>
+      <button id="swStop" type="button" disabled>Stop sweep</button>
+    </div>
+  </div>
   <pre id="log" aria-live="polite"></pre>
   <div class="btns"><button id="copyLog" type="button">Copy log</button><button id="clearLog" type="button">Clear</button></div>
 </details>
@@ -287,6 +305,7 @@ async function probeRefs(server) {
 }
 
 function onGone() {
+  sweeping = false;
   endMove(false); ctrl = null; setEnabled(false); status('Disconnected');
 }
 $('conn').onclick = () => {
@@ -340,8 +359,48 @@ for (const [btn, dir] of [[upB, 'up'], [downB, 'down']]) {
   btn.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startMove(dir, btn); } });
   btn.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') endMove(true); });
 }
-$('stop').onclick = () => endMove(true);
-document.addEventListener('visibilitychange', () => { if (document.hidden) endMove(true); });
+$('stop').onclick = () => { sweeping = false; endMove(true); };
+
+// ---- Opcode sweep ----
+const SKIP = new Set([0x38,0x39,0x3A,0x45,0x4E,0x7F,0xFE,0xFF]);
+let sweeping = false, swCur = -1, swPrev = -1;
+const H = n => n.toString(16).padStart(2,'0').toUpperCase();
+function swUi(on) {
+  $('swStart').disabled = on; $('swStop').disabled = !on; $('swMoved').disabled = !on;
+}
+async function sweep() {
+  if (!ctrl) { $('swTxt').textContent = 'Connect to the bed first.'; return; }
+  if (moving) return;
+  sweeping = true; swUi(true);
+  log('Sweep started');
+  for (let op = 0; op <= 0xFD && sweeping && ctrl; op++) {
+    if (SKIP.has(op)) continue;
+    swPrev = swCur; swCur = op;
+    $('swNow').textContent = H(op);
+    $('swTxt').textContent = 'Sending ' + H(op) + ' (' + (op + 1) + ' of 254)';
+    const end = Date.now() + 1500;
+    while (Date.now() < end && sweeping && ctrl) {
+      const t = Date.now();
+      await write(frame(op), true);
+      await new Promise(r => setTimeout(r, Math.max(0, +opt('rep') - (Date.now() - t))));
+    }
+    await write(stopFrame(), true); await write(stopFrame(), true);
+    await new Promise(r => setTimeout(r, 800));
+  }
+  await write(stopFrame(), true);
+  if (sweeping) { $('swTxt').textContent = 'Sweep finished. Nothing marked as moving.'; log('Sweep finished, no movement marked'); }
+  sweeping = false; swUi(false);
+}
+$('swStart').onclick = () => sweep();
+$('swStop').onclick = () => { sweeping = false; $('swTxt').textContent = 'Sweep stopped at ' + H(swCur) + '.'; log('Sweep stopped at ' + H(swCur)); };
+$('swMoved').onclick = () => {
+  sweeping = false;
+  const msg = 'MOVED during ' + H(swCur) + (swPrev >= 0 ? ' (or just after ' + H(swPrev) + ')' : '');
+  $('swTxt').textContent = msg + '. Copy the log and send it to Claude.';
+  log(msg);
+  write(stopFrame()); write(stopFrame(), true);
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) { sweeping = false; endMove(true); } });
 window.addEventListener('blur', () => endMove(true));
 window.addEventListener('pagehide', () => endMove(true));
 }
