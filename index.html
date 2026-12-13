@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bed lift remote</title>
+<meta name="claude:search" content="A phone remote for a motorised bed lift that connects over Web Bluetooth to a LINAK BLE2LIN adapter. Hold the large raise or lower button to move the mattress; letting go stops it. Includes a motor channel picker, connection status and a 20 second safety limit. Similar to a bed or desk lift remote app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4efe6,#1d1726);--panel:light-dark(#fffaf2,#2a2236);--ink:light-dark(#22192c,#f4efe6);--mute:light-dark(#6c6273,#b3a9bd);--line:light-dark(#e2d8ca,#3d3349);--acc:#ff6b5a;--go:light-dark(#2f2540,#f4efe6);--goink:light-dark(#f4efe6,#22192c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip;-webkit-user-select:none;user-select:none}
+main{max-width:520px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:34px;line-height:1.05;margin:4px 0 6px;font-weight:800}
+p{margin:0}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.status{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:15px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
+.on .dot{background:#3cc47c}.busy .dot{background:var(--acc)}
+#conn{min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--ink);background:none;font-weight:600;cursor:pointer}
+</style>
+<div class="top">
+  <div>
+    <h1>Bed lift</h1>
+    <div class="status" id="statusRow"><span class="dot"></span><span id="status">Not connected</span></div>
+  </div>
+  <button id="conn" type="button">Connect</button>
+</div>
+
+<style>
+.bedfig{margin:22px 0 10px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px 14px 10px}
+.bedfig svg{display:block;width:100%;height:auto}
+#mat{transition:transform .25s linear}
+.cap{display:flex;justify-content:space-between;color:var(--mute);font-size:14px;margin-top:4px}
+</style>
+<div class="bedfig">
+  <svg viewBox="0 0 320 120" aria-hidden="true">
+    <rect x="18" y="20" width="16" height="86" rx="4" fill="currentColor" opacity=".85"/>
+    <rect x="18" y="82" width="290" height="20" rx="5" fill="currentColor" opacity=".85"/>
+    <rect x="30" y="102" width="12" height="14" rx="2" fill="currentColor" opacity=".6"/>
+    <rect x="286" y="102" width="12" height="14" rx="2" fill="currentColor" opacity=".6"/>
+    <g id="mat">
+      <rect x="40" y="58" width="262" height="24" rx="8" fill="#ff6b5a"/>
+      <rect x="52" y="48" width="52" height="14" rx="7" fill="#f4efe6" stroke="currentColor" stroke-opacity=".25"/>
+    </g>
+  </svg>
+  <div class="cap"><span id="moveTxt">Idle</span><span id="timer"></span></div>
+</div>
+
+<style>
+.pads{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:14px}
+.pad{min-height:150px;border-radius:22px;border:0;background:var(--go);color:var(--goink);font-size:22px;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer;touch-action:none;-webkit-touch-callout:none}
+.pad svg{width:42px;height:42px}
+.pad small{font-size:14px;font-weight:600;opacity:.75}
+.pad.held{background:var(--acc);color:#22192c}
+.pad:disabled{opacity:.35;cursor:not-allowed}
+#stop{width:100%;min-height:56px;margin-top:12px;border-radius:18px;border:2px solid var(--acc);background:none;color:var(--acc);font-weight:800;font-size:18px;cursor:pointer}
+</style>
+<div class="pads">
+  <button class="pad" id="up" type="button" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15l7-7 7 7"/></svg>
+    Raise<small>hold</small>
+  </button>
+  <button class="pad" id="down" type="button" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg>
+    Lower<small>hold</small>
+  </button>
+</div>
+<button id="stop" type="button">Stop</button>
+
+<style>
+.set{margin-top:26px;border-top:1px solid var(--line);padding-top:18px;display:grid;gap:14px}
+.set label{display:grid;gap:6px;font-weight:600}
+.set select{min-height:48px;font-size:16px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 12px}
+.note{color:var(--mute);font-size:14px}
+#warn{display:none;background:var(--panel);border:2px solid var(--acc);border-radius:16px;padding:14px 16px;margin-top:18px}
+#warn b{display:block;margin-bottom:4px}
+#warn a{color:inherit}
+#any{background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;justify-self:start;min-height:44px;font-size:14px}
+</style>
+<div id="warn"><b id="warnHead">This browser can't use Bluetooth</b><p id="warnBody"></p></div>
+
+<div class="set">
+  <label for="chan">Lift motor channel
+    <select id="chan">
+      <option value="head">Head</option>
+      <option value="feet">Feet</option>
+      <option value="base">Base</option>
+      <option value="legs">Legs</option>
+      <option value="back">Back</option>
+      <option value="all">All motors</option>
+    </select>
+  </label>
+  <p class="note">Not sure which channel is the lift? Connect, then give each one a short hold on Raise until the mattress lifts. The page remembers your choice.</p>
+  <p class="note">Movement only continues while you hold a button, and stops after 20 seconds regardless. Keep hands clear of the frame.</p>
+  <button id="any" type="button">Bed not in the list? Show all Bluetooth devices</button>
+</div>
+
+</main>
+
+<script>
+{
+const SVC = '99fa0001-338a-1024-8a49-009c0215f78a';
+const CTRL = '99fa0002-338a-1024-8a49-009c0215f78a';
+const NOTE = '99fa0003-338a-1024-8a49-009c0215f78a';
+const CH = {head:[2,3],feet:[4,5],base:[6,7],legs:[8,9],back:[10,11],all:[0,1]};
+const STOP = new Uint8Array([0xFF,0]);
+const REPEAT = 100, MAX_MS = 20000;
+
+const $ = id => document.getElementById(id);
+const upB = $('up'), downB = $('down'), chan = $('chan');
+let dev = null, ctrl = null, moving = null, startT = 0, timerId = 0, queue = Promise.resolve(), lift = 0;
+
+try { const c = localStorage.getItem('bedlift-chan'); if (c && CH[c]) chan.value = c; } catch (e) {}
+chan.onchange = () => { try { localStorage.setItem('bedlift-chan', chan.value); } catch (e) {} };
+
+function status(text, cls) {
+  $('status').textContent = text;
+  $('statusRow').className = 'status ' + (cls || '');
+}
+function warn(head, body) {
+  $('warnHead').textContent = head;
+  $('warnBody').textContent = body;
+  $('warn').style.display = 'block';
+}
+function setEnabled(on) {
+  upB.disabled = downB.disabled = !on;
+  $('conn').textContent = on ? 'Disconnect' : 'Connect';
+}
+
+// Serialise every GATT write: Web Bluetooth rejects overlapping operations.
+function write(bytes) {
+  queue = queue.then(() => ctrl ? ctrl.writeValueWithResponse(bytes) : null).catch(e => console.warn(e));
+  return queue;
+}
+
+if (!navigator.bluetooth) {
+  warn("This browser can't use Bluetooth",
+    "Open this page in Chrome on Android, or in the free Bluefy browser on iPhone (Safari can't talk to Bluetooth devices). On a computer, Chrome or Edge work.");
+}
+
+async function connect(all) {
+  if (!navigator.bluetooth) return;
+  try {
+    status('Choose your bed…', 'busy');
+    dev = await navigator.bluetooth.requestDevice(all
+      ? {acceptAllDevices: true, optionalServices: [SVC]}
+      : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC]});
+    dev.addEventListener('gattserverdisconnected', onGone);
+    status('Connecting…', 'busy');
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    ctrl = await svc.getCharacteristic(CTRL);
+    try { const n = await svc.getCharacteristic(NOTE); await n.startNotifications(); } catch (e) {}
+    await write(new Uint8Array([0xFE, 0]));
+    status('Connected to ' + (dev.name || 'bed'), 'on');
+    setEnabled(true);
+  } catch (e) {
+    ctrl = null; setEnabled(false);
+    if (e.name === 'NotFoundError') { status('Not connected'); return; }
+    if (e.name === 'SecurityError' || /permission|policy|allowed/i.test(e.message)) {
+      status('Bluetooth blocked here');
+      warn('Bluetooth is blocked in this view',
+        "The Claude viewer doesn't let pages use Bluetooth. Open this page on its own: in Chrome on Android or Bluefy on iPhone, from wherever you've hosted the file.");
+    } else {
+      status('Could not connect: ' + e.message);
+    }
+  }
+}
+function onGone() {
+  endMove(false); ctrl = null; setEnabled(false); status('Disconnected');
+}
+$('conn').onclick = () => {
+  if (ctrl && dev && dev.gatt.connected) { endMove(true).then(() => dev.gatt.disconnect()); }
+  else connect(false);
+};
+$('any').onclick = () => connect(true);
+
+function showLift() {
+  $('mat').style.transform = 'translateY(' + (-lift) + 'px)';
+}
+
+async function loop(dir) {
+  const op = CH[chan.value][dir === 'up' ? 1 : 0];
+  const bytes = new Uint8Array([op, 0]);
+  while (moving === dir) {
+    const elapsed = Date.now() - startT;
+    if (elapsed > MAX_MS) { $('moveTxt').textContent = 'Stopped: 20 s limit'; await endMove(true); return; }
+    $('timer').textContent = (elapsed / 1000).toFixed(1) + ' s';
+    lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 0.6 : -0.6))); showLift();
+    const t = Date.now();
+    await write(bytes);
+    await new Promise(r => setTimeout(r, Math.max(0, REPEAT - (Date.now() - t))));
+  }
+}
+
+function startMove(dir, btn) {
+  if (!ctrl || moving) return;
+  moving = dir; startT = Date.now();
+  btn.classList.add('held');
+  $('moveTxt').textContent = dir === 'up' ? 'Raising…' : 'Lowering…';
+  if (navigator.vibrate) try { navigator.vibrate(20); } catch (e) {}
+  loop(dir);
+}
+
+async function endMove(send) {
+  const was = moving;
+  moving = null;
+  upB.classList.remove('held'); downB.classList.remove('held');
+  if (was) { $('moveTxt').textContent = 'Stopped'; $('timer').textContent = ''; }
+  if (send !== false && ctrl) { await write(STOP); await write(STOP); }
+}
+
+for (const [btn, dir] of [[upB, 'up'], [downB, 'down']]) {
+  btn.addEventListener('pointerdown', e => { e.preventDefault(); try { btn.setPointerCapture(e.pointerId); } catch (x) {} startMove(dir, btn); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, () => endMove(true));
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+  btn.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startMove(dir, btn); } });
+  btn.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') endMove(true); });
+}
+$('stop').onclick = () => endMove(true);
+document.addEventListener('visibilitychange', () => { if (document.hidden) endMove(true); });
+window.addEventListener('blur', () => endMove(true));
+window.addEventListener('pagehide', () => endMove(true));
+}
+</script>
+</body>
+</html>
