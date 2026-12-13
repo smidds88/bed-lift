@@ -100,12 +100,46 @@ button,select{font:inherit;color:inherit}
       <option value="legs">Legs</option>
       <option value="back">Back</option>
       <option value="all">All motors</option>
+      <option value="td3">All motors (TD3 twin drive)</option>
     </select>
   </label>
   <p class="note">Not sure which channel is the lift? Connect, then give each one a short hold on Raise until the mattress lifts. The page remembers your choice.</p>
   <p class="note">Movement only continues while you hold a button, and stops after 20 seconds regardless. Keep hands clear of the frame.</p>
   <button id="any" type="button">Bed not in the list? Show all Bluetooth devices</button>
 </div>
+
+<style>
+details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:4px 16px 14px}
+.diag summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.diag .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:10px 0}
+.diag label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.diag select{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
+#log{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.45 ui-monospace,Menlo,monospace;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:10px 0;-webkit-user-select:text;user-select:text}
+.diag .btns{display:flex;gap:10px;flex-wrap:wrap}
+.diag .btns button{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+</style>
+<details class="diag" id="diag">
+  <summary>Diagnostics</summary>
+  <p class="note">If nothing moves, try these settings one at a time, holding Raise for a second or two after each change. The log shows whether the adapter accepts each command and whether any motor reports movement.</p>
+  <div class="row">
+    <label for="rep">Repeat every
+      <select id="rep"><option value="100">100 ms</option><option value="300">300 ms</option><option value="400">400 ms</option></select>
+    </label>
+    <label for="wmode">Write type
+      <select id="wmode"><option value="resp">With response</option><option value="noresp">Without response</option></select>
+    </label>
+  </div>
+  <div class="row">
+    <label for="stopv">Stop command
+      <select id="stopv"><option value="ff00">FF 00</option><option value="ff">FF</option></select>
+    </label>
+    <label for="opfmt">Command format
+      <select id="opfmt"><option value="two">2 bytes [op, 00]</option><option value="one">1 byte [op]</option></select>
+    </label>
+  </div>
+  <pre id="log" aria-live="polite"></pre>
+  <div class="btns"><button id="copyLog" type="button">Copy log</button><button id="clearLog" type="button">Clear</button></div>
+</details>
 
 </main>
 
@@ -114,11 +148,15 @@ button,select{font:inherit;color:inherit}
 const SVC = '99fa0001-338a-1024-8a49-009c0215f78a';
 const CTRL = '99fa0002-338a-1024-8a49-009c0215f78a';
 const NOTE = '99fa0003-338a-1024-8a49-009c0215f78a';
-const CH = {head:[2,3],feet:[4,5],base:[6,7],legs:[8,9],back:[10,11],all:[0,1]};
-const STOP = new Uint8Array([0xFF,0]);
-const REPEAT = 100, MAX_MS = 20000;
-
+const CH = {head:[2,3],feet:[4,5],base:[6,7],legs:[8,9],back:[10,11],all:[0,1],td3:[0x34,0x37]};
+const U = n => '99fa00' + n + '-338a-1024-8a49-009c0215f78a';
+const REFSVC = U('20'), CFGSVC = U('10');
+const REFS = {'24':'base','25':'feet','26':'head','27':'legs','28':'back'};
 const $ = id => document.getElementById(id);
+const MAX_MS = 20000;
+const opt = id => $(id).value;
+const hex = b => Array.from(new Uint8Array(b.buffer ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : b)).map(x => x.toString(16).padStart(2,'0')).join(' ');
+
 const upB = $('up'), downB = $('down'), chan = $('chan');
 let dev = null, ctrl = null, moving = null, startT = 0, timerId = 0, queue = Promise.resolve(), lift = 0;
 
@@ -139,9 +177,46 @@ function setEnabled(on) {
   $('conn').textContent = on ? 'Disconnect' : 'Connect';
 }
 
+function log(msg) {
+  const t = new Date(), el = $('log');
+  const ts = t.toTimeString().slice(0,8) + '.' + String(t.getMilliseconds()).padStart(3,'0');
+  el.textContent += ts + '  ' + msg + '\n';
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+$('clearLog').onclick = () => { $('log').textContent = ''; };
+$('copyLog').onclick = async () => {
+  try { await navigator.clipboard.writeText($('log').textContent); $('copyLog').textContent = 'Copied'; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($('log')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('copyLog').textContent = 'Selected: copy it'; }
+  setTimeout(() => { $('copyLog').textContent = 'Copy log'; }, 2000);
+};
+for (const id of ['rep','wmode','stopv','opfmt']) {
+  try { const v = localStorage.getItem('bedlift-' + id); if (v) $(id).value = v; } catch (e) {}
+  $(id).addEventListener('change', () => { try { localStorage.setItem('bedlift-' + id, $(id).value); } catch (e) {} log('Setting ' + id + ' = ' + $(id).value); });
+}
+const frame = op => opt('opfmt') === 'one' ? new Uint8Array([op]) : new Uint8Array([op, 0]);
+const stopFrame = () => opt('stopv') === 'ff' ? new Uint8Array([0xFF]) : new Uint8Array([0xFF, 0]);
+
 // Serialise every GATT write: Web Bluetooth rejects overlapping operations.
-function write(bytes) {
-  queue = queue.then(() => ctrl ? ctrl.writeValueWithResponse(bytes) : null).catch(e => console.warn(e));
+let okCount = 0, errShown = false;
+function write(bytes, quiet) {
+  queue = queue.then(async () => {
+    if (!ctrl) return;
+    const noresp = opt('wmode') === 'noresp';
+    if (noresp && ctrl.writeValueWithoutResponse) await ctrl.writeValueWithoutResponse(bytes);
+    else await ctrl.writeValueWithResponse(bytes);
+    okCount++;
+    if (!quiet) log('write ' + hex(bytes) + ' ok');
+  }).catch(e => {
+    log('write ' + hex(bytes) + ' FAILED: ' + e.name + ': ' + e.message);
+    if (!errShown) {
+      errShown = true;
+      warn('The adapter refused the command',
+        /auth|encrypt|insufficient|security/i.test(e.message)
+          ? 'It needs pairing first. Unplug the adapter for 60 seconds, plug it back in, then Connect within 3 minutes and accept any pairing prompt from iOS.'
+          : e.message);
+    }
+  });
   return queue;
 }
 
@@ -155,14 +230,20 @@ async function connect(all) {
   try {
     status('Choose your bed…', 'busy');
     dev = await navigator.bluetooth.requestDevice(all
-      ? {acceptAllDevices: true, optionalServices: [SVC]}
-      : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC]});
+      ? {acceptAllDevices: true, optionalServices: [SVC, REFSVC, CFGSVC]}
+      : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC, REFSVC, CFGSVC]});
     dev.addEventListener('gattserverdisconnected', onGone);
     status('Connecting…', 'busy');
     const server = await dev.gatt.connect();
     const svc = await server.getPrimaryService(SVC);
     ctrl = await svc.getCharacteristic(CTRL);
-    try { const n = await svc.getCharacteristic(NOTE); await n.startNotifications(); } catch (e) {}
+    try { const n = await svc.getCharacteristic(NOTE); n.addEventListener('characteristicvaluechanged', ev => log('Adapter message (99fa0003): [' + hex(ev.target.value) + ']')); await n.startNotifications(); log('Subscribed to adapter messages'); } catch (e) { log('Subscribe 99fa0003 failed: ' + e.name + ': ' + e.message); }
+    log('Connected to ' + (dev.name || dev.id));
+    try {
+      const chars = await svc.getCharacteristics();
+      log('Control service characteristics: ' + chars.map(c => c.uuid.slice(4,8) + '[' + Object.keys(c.properties).filter(k => c.properties[k]).join(',') + ']').join('  '));
+    } catch (e) { log('List characteristics failed: ' + e.message); }
+    await probeRefs(server);
     await write(new Uint8Array([0xFE, 0]));
     status('Connected to ' + (dev.name || 'bed'), 'on');
     setEnabled(true);
@@ -178,6 +259,33 @@ async function connect(all) {
     }
   }
 }
+async function probeRefs(server) {
+  let ref;
+  try { ref = await server.getPrimaryService(REFSVC); }
+  catch (e) { log('Position service not available: ' + e.message); return; }
+  try {
+    const m = await ref.getCharacteristic(U('29'));
+    const v = await m.readValue();
+    const bits = v.getUint8(0);
+    const names = ['base','feet','head','legs','back'].filter((n, i) => bits & (1 << i));
+    log('Actuator mask: ' + hex(v) + (names.length ? '  (motors present: ' + names.join(', ') + ' if bits are in base..back order)' : ''));
+  } catch (e) { log('Actuator mask read failed: ' + e.name + ': ' + e.message); }
+  for (const [n, name] of Object.entries(REFS)) {
+    try {
+      const c = await ref.getCharacteristic(U(n));
+      c.addEventListener('characteristicvaluechanged', ev => {
+        const d = ev.target.value;
+        if (d.byteLength >= 4) {
+          const raw = d.getUint32(0, true), ext = (raw & 0xFFFF) / 100, speed = (raw >> 20);
+          log('POSITION ' + name + ': ' + ext.toFixed(2) + (speed ? '  moving' : '') + '  [' + hex(d) + ']');
+        } else log('POSITION ' + name + ': [' + hex(d) + ']');
+      });
+      await c.startNotifications();
+      try { const v = await c.readValue(); log('Position ' + name + ' now [' + hex(v) + ']'); } catch (e) {}
+    } catch (e) { /* this motor channel isn't present */ }
+  }
+}
+
 function onGone() {
   endMove(false); ctrl = null; setEnabled(false); status('Disconnected');
 }
@@ -193,15 +301,18 @@ function showLift() {
 
 async function loop(dir) {
   const op = CH[chan.value][dir === 'up' ? 1 : 0];
-  const bytes = new Uint8Array([op, 0]);
+  const bytes = frame(op);
+  const every = +opt('rep');
+  log((dir === 'up' ? 'Raise' : 'Lower') + ' on ' + chan.value + ': sending ' + hex(bytes) + ' every ' + every + ' ms');
+  let n = 0;
   while (moving === dir) {
     const elapsed = Date.now() - startT;
     if (elapsed > MAX_MS) { $('moveTxt').textContent = 'Stopped: 20 s limit'; await endMove(true); return; }
     $('timer').textContent = (elapsed / 1000).toFixed(1) + ' s';
     lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 0.6 : -0.6))); showLift();
     const t = Date.now();
-    await write(bytes);
-    await new Promise(r => setTimeout(r, Math.max(0, REPEAT - (Date.now() - t))));
+    await write(bytes, n++ > 0);
+    await new Promise(r => setTimeout(r, Math.max(0, every - (Date.now() - t))));
   }
 }
 
@@ -219,7 +330,7 @@ async function endMove(send) {
   moving = null;
   upB.classList.remove('held'); downB.classList.remove('held');
   if (was) { $('moveTxt').textContent = 'Stopped'; $('timer').textContent = ''; }
-  if (send !== false && ctrl) { await write(STOP); await write(STOP); }
+  if (send !== false && ctrl) { await write(stopFrame()); await write(stopFrame(), true); }
 }
 
 for (const [btn, dir] of [[upB, 'up'], [downB, 'down']]) {
