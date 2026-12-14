@@ -28,6 +28,10 @@ button,select{font:inherit;color:inherit}
 .status{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:15px}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
 .on .dot{background:#3cc47c}.busy .dot{background:var(--acc)}
+.acts{display:flex;gap:8px;align-items:center}
+#diagBtn{width:44px;height:44px;border-radius:50%;border:2px solid var(--line);background:none;color:var(--mute);display:grid;place-items:center;cursor:pointer;padding:0}
+#diagBtn svg{width:20px;height:20px}
+#diagBtn[aria-expanded=true]{border-color:var(--ink);color:var(--ink)}
 #conn{min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--ink);background:none;font-weight:600;cursor:pointer}
 </style>
 <div class="top">
@@ -35,13 +39,16 @@ button,select{font:inherit;color:inherit}
     <h1>Bed lift</h1>
     <div class="status" id="statusRow"><span class="dot"></span><span id="status">Not connected</span></div>
   </div>
-  <button id="conn" type="button">Connect</button>
+  <div class="acts">
+    <button id="diagBtn" type="button" aria-label="Diagnostics" aria-expanded="false" aria-controls="diag" title="Diagnostics"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+    <button id="conn" type="button">Connect</button>
+  </div>
 </div>
 
 <style>
 .bedfig{margin:22px 0 10px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px 14px 10px}
 .bedfig svg{display:block;width:100%;height:auto}
-#mat{transition:transform .25s linear}
+#mat{transition:transform .4s linear}
 .cap{display:flex;justify-content:space-between;color:var(--mute);font-size:14px;margin-top:4px}
 </style>
 <div class="bedfig">
@@ -55,7 +62,7 @@ button,select{font:inherit;color:inherit}
       <rect x="52" y="48" width="52" height="14" rx="7" fill="#f4efe6" stroke="currentColor" stroke-opacity=".25"/>
     </g>
   </svg>
-  <div class="cap"><span id="moveTxt">Idle</span><span id="timer"></span></div>
+  <div class="cap"><span id="moveTxt">Idle</span><span><span id="hTxt"></span> <span id="timer"></span></span></div>
 </div>
 
 <style>
@@ -96,22 +103,12 @@ button,select{font:inherit;color:inherit}
 .set label{display:grid;gap:6px;font-weight:600}
 .set select{min-height:48px;font-size:16px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 12px}
 .note{color:var(--mute);font-size:14px}
-#warn{display:none;background:var(--panel);border:2px solid var(--acc);border-radius:16px;padding:14px 16px;margin-top:18px}
-#warn b{display:block;margin-bottom:4px}
-#warn a{color:inherit}
 #any{background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;justify-self:start;min-height:44px;font-size:14px}
 </style>
-<div id="warn"><b id="warnHead">This browser can't use Bluetooth</b><p id="warnBody"></p></div>
-
-<div class="set">
-  <p class="note">Raise and Lower move only while held. All the way up and All the way down keep going on their own until the end is reached, so tap Stop (or any button) to halt them. Every movement stops after 20 seconds regardless. Keep hands clear of the frame.</p>
-  <button id="forget" type="button" style="background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;justify-self:start;min-height:44px;font-size:14px">Forget saved bed</button>
-  <button id="any" type="button">Bed not in the list? Show all Bluetooth devices</button>
-</div>
 
 <style>
-details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:4px 16px 14px}
-.diag summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+section.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:4px 16px 14px}
+.diag h2{font-size:18px;margin:14px 0 4px}
 .diag .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:10px 0}
 .diag label{display:grid;gap:4px;font-size:14px;font-weight:600}
 .diag select{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
@@ -119,8 +116,8 @@ details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line
 .diag .btns{display:flex;gap:10px;flex-wrap:wrap}
 .diag .btns button{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
 </style>
-<details class="diag" id="diag">
-  <summary>Diagnostics</summary>
+<section class="diag" id="diag" hidden>
+  <h2>Diagnostics</h2>
   <p class="note">If nothing moves, try these settings one at a time, holding Raise for a second or two after each change. The log shows whether the adapter accepts each command and whether any motor reports movement.</p>
   <div class="row">
     <label for="rep">Repeat every
@@ -164,7 +161,8 @@ details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line
   <p class="note" id="bedInfo"></p>
   <pre id="log" aria-live="polite"></pre>
   <div class="btns"><button id="copyLog" type="button">Copy log</button><button id="clearLog" type="button">Clear</button></div>
-</details>
+  <button id="any" type="button">Show all Bluetooth devices</button>
+</section>
 
 </main>
 
@@ -193,10 +191,15 @@ function status(text, cls) {
   $('statusRow').className = 'status ' + (cls || '');
 }
 function warn(head, body) {
-  $('warnHead').textContent = head;
-  $('warnBody').textContent = body;
-  $('warn').style.display = 'block';
+  status(head);
+  log(head + ': ' + body);
 }
+$('diagBtn').onclick = () => {
+  const d = $('diag'), open = d.hidden;
+  d.hidden = !open;
+  $('diagBtn').setAttribute('aria-expanded', String(open));
+  if (open) d.scrollIntoView({behavior: 'smooth', block: 'start'});
+};
 function setEnabled(on) {
   upB.disabled = downB.disabled = $('fullUp').disabled = $('fullDown').disabled = !on;
   $('conn').textContent = on ? 'Disconnect' : 'Connect';
@@ -327,6 +330,7 @@ async function probeRefs(server) {
       if (n === '21') heightCh = c;
       c.addEventListener('characteristicvaluechanged', ev => {
         const d = ev.target.value;
+        if (n === '21' && d.byteLength >= 2) setHeight(d.getUint16(0, true));
         if (n === '21' && d.byteLength >= 4) {
           log('HEIGHT ' + d.getUint16(0, true) + '  speed ' + d.getInt16(2, true) + '  [' + hex(d) + ']');
         } else if (d.byteLength >= 4) {
@@ -335,7 +339,7 @@ async function probeRefs(server) {
         } else log('POSITION ' + name + ': [' + hex(d) + ']');
       });
       await c.startNotifications();
-      try { const v = await c.readValue(); log('Position ' + name + ' now [' + hex(v) + ']'); } catch (e) {}
+      try { const v = await c.readValue(); log('Position ' + name + ' now [' + hex(v) + ']'); if (n === '21' && v.byteLength >= 2) setHeight(v.getUint16(0, true)); } catch (e) {}
     } catch (e) { /* this motor channel isn't present */ }
   }
 }
@@ -357,11 +361,6 @@ async function autoConnect() {
   log('Reconnecting to saved bed ' + (d.name || d.id));
   await connectTo(d, true);
 }
-$('forget').onclick = async () => {
-  save('bedlift-dev-id', null); save('bedlift-dev-name', null); wantConnected = false;
-  try { if (dev && dev.forget) await dev.forget(); else if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch (e) {}
-  status('Saved bed forgotten. Tap Connect to choose again.');
-};
 
 function onGone() {
   sweeping = false; refIn = null; heightCh = null;
@@ -373,6 +372,18 @@ $('conn').onclick = () => {
 };
 $('any').onclick = () => connect(true);
 
+let hMin = null, hMax = null;
+try { if (localStorage.getItem('bedlift-hmin') !== null) { hMin = +localStorage.getItem('bedlift-hmin'); hMax = +localStorage.getItem('bedlift-hmax'); } } catch (e) {}
+function setHeight(h, end) {
+  if (hMin === null) { hMin = h; hMax = h + 1000; }
+  if (end === 'up') hMax = h; else if (end === 'down') hMin = h;
+  if (h < hMin) hMin = h;
+  if (h > hMax) hMax = h;
+  save('bedlift-hmin', hMin); save('bedlift-hmax', hMax);
+  const f = hMax > hMin ? Math.max(0, Math.min(1, (h - hMin) / (hMax - hMin))) : 0;
+  lift = f * 26; showLift();
+  $('hTxt').textContent = f < 0.02 ? 'Down' : f > 0.98 ? 'Up' : Math.round(f * 100) + '% up';
+}
 function showLift() {
   $('mat').style.transform = 'translateY(' + (-lift) + 'px)';
 }
@@ -381,7 +392,7 @@ async function liftLoop(dir) {
   await write(new Uint8Array([0xFE, 0]), true);
   await write(stopFrame(), true);
   let h = 0;
-  try { const v = await heightCh.readValue(); h = v.getUint16(0, true); } catch (e) { log('Height read failed: ' + e.message); }
+  try { const v = await heightCh.readValue(); h = v.getUint16(0, true); setHeight(h); } catch (e) { log('Height read failed: ' + e.message); }
   const target = dir === 'up' ? Math.min(h + 3000, 0x7FFF) : Math.max(h - 3000, 0);
   const data = new Uint8Array([target & 0xFF, target >> 8]);
   log((dir === 'up' ? 'Raise' : 'Lower') + ' (smooth): height ' + h + ' -> target ' + target + ', refreshing every 400 ms');
@@ -390,7 +401,6 @@ async function liftLoop(dir) {
     const elapsed = Date.now() - startT;
     if (elapsed > MAX_MS) { $('moveTxt').textContent = 'Stopped: 20 s limit'; await endMove(true); return; }
     $('timer').textContent = (elapsed / 1000).toFixed(1) + ' s';
-    lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 2.4 : -2.4))); showLift();
     const t = Date.now();
     await write(data, n++ > 0, refIn);
     await new Promise(r => setTimeout(r, Math.max(0, 400 - (Date.now() - t))));
@@ -408,7 +418,6 @@ async function loop(dir) {
     const elapsed = Date.now() - startT;
     if (elapsed > MAX_MS) { $('moveTxt').textContent = 'Stopped: 20 s limit'; await endMove(true); return; }
     $('timer').textContent = (elapsed / 1000).toFixed(1) + ' s';
-    lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 0.6 : -0.6))); showLift();
     const t = Date.now();
     await write(bytes, n++ > 0);
     await new Promise(r => setTimeout(r, Math.max(0, every - (Date.now() - t))));
@@ -438,11 +447,10 @@ async function fullMove(dir) {
     await write(data, n++ > 0, refIn);
     await new Promise(r => setTimeout(r, 400));
     let hh = last, sp = 1;
-    try { const v = await heightCh.readValue(); hh = v.getUint16(0, true); sp = v.byteLength >= 4 ? v.getInt16(2, true) : (hh !== last ? 1 : 0); } catch (e) {}
-    lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 2.4 : -2.4))); showLift();
+    try { const v = await heightCh.readValue(); hh = v.getUint16(0, true); setHeight(hh); sp = v.byteLength >= 4 ? v.getInt16(2, true) : (hh !== last ? 1 : 0); } catch (e) {}
     still = (sp === 0 && hh === last) ? still + 1 : 0;
     last = hh;
-    if (elapsed > 1200 && still >= 2) { log('Reached the end at height ' + hh); $('moveTxt').textContent = dir === 'up' ? 'All the way up' : 'All the way down'; break; }
+    if (elapsed > 1200 && still >= 2) { log('Reached the end at height ' + hh); setHeight(hh, dir); $('moveTxt').textContent = dir === 'up' ? 'All the way up' : 'All the way down'; break; }
   }
   const finished = moving === 'full' + dir;
   if (finished) { moving = null; await write(stopFrame()); await write(stopFrame(), true); $('timer').textContent = ''; }
