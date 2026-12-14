@@ -134,6 +134,11 @@ details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line
     <label for="stopv">Stop command
       <select id="stopv"><option value="ff00">FF 00</option><option value="ff">FF</option></select>
     </label>
+    <label for="liftmode">Lift channel mode
+      <select id="liftmode"><option value="smooth">Smooth (target height)</option><option value="step">Step (46/47 repeated)</option></select>
+    </label>
+  </div>
+  <div class="row">
     <label for="opfmt">Command format
       <select id="opfmt"><option value="two">2 bytes [op, 00]</option><option value="one">1 byte [op]</option></select>
     </label>
@@ -169,7 +174,8 @@ const CTRL = '99fa0002-338a-1024-8a49-009c0215f78a';
 const NOTE = '99fa0003-338a-1024-8a49-009c0215f78a';
 const CH = {lift:[0x46,0x47],head:[2,3],feet:[4,5],base:[6,7],legs:[8,9],back:[10,11],all:[0,1],td3:[0x34,0x37]};
 const U = n => '99fa00' + n + '-338a-1024-8a49-009c0215f78a';
-const REFSVC = U('20'), CFGSVC = U('10');
+const REFSVC = U('20'), CFGSVC = U('10'), REFINSVC = U('30');
+let refIn = null, heightCh = null;
 const REFS = {'21':'height','24':'base','25':'feet','26':'head','27':'legs','28':'back'};
 const $ = id => document.getElementById(id);
 const MAX_MS = 20000;
@@ -209,7 +215,7 @@ $('copyLog').onclick = async () => {
   catch (e) { const r = document.createRange(); r.selectNodeContents($('log')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('copyLog').textContent = 'Selected: copy it'; }
   setTimeout(() => { $('copyLog').textContent = 'Copy log'; }, 2000);
 };
-for (const id of ['rep','wmode','stopv','opfmt']) {
+for (const id of ['rep','wmode','stopv','opfmt','liftmode']) {
   try { const v = localStorage.getItem('bedlift-' + id); if (v) $(id).value = v; } catch (e) {}
   $(id).addEventListener('change', () => { try { localStorage.setItem('bedlift-' + id, $(id).value); } catch (e) {} log('Setting ' + id + ' = ' + $(id).value); });
 }
@@ -218,12 +224,13 @@ const stopFrame = () => opt('stopv') === 'ff' ? new Uint8Array([0xFF]) : new Uin
 
 // Serialise every GATT write: Web Bluetooth rejects overlapping operations.
 let okCount = 0, errShown = false;
-function write(bytes, quiet) {
+function write(bytes, quiet, ch) {
   queue = queue.then(async () => {
-    if (!ctrl) return;
-    const noresp = opt('wmode') === 'noresp';
-    if (noresp && ctrl.writeValueWithoutResponse) await ctrl.writeValueWithoutResponse(bytes);
-    else await ctrl.writeValueWithResponse(bytes);
+    const c = ch || ctrl;
+    if (!c || !ctrl) return;
+    const noresp = opt('wmode') === 'noresp' || !c.properties.write;
+    if (noresp && c.writeValueWithoutResponse) await c.writeValueWithoutResponse(bytes);
+    else await c.writeValueWithResponse(bytes);
     okCount++;
     if (!quiet) log('write ' + hex(bytes) + ' ok');
   }).catch(e => {
@@ -249,8 +256,8 @@ async function connect(all) {
   try {
     status('Choose your bed…', 'busy');
     dev = await navigator.bluetooth.requestDevice(all
-      ? {acceptAllDevices: true, optionalServices: [SVC, REFSVC, CFGSVC]}
-      : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC, REFSVC, CFGSVC]});
+      ? {acceptAllDevices: true, optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]}
+      : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]});
     dev.addEventListener('gattserverdisconnected', onGone);
     status('Connecting…', 'busy');
     const server = await dev.gatt.connect();
@@ -263,6 +270,11 @@ async function connect(all) {
       log('Control service characteristics: ' + chars.map(c => c.uuid.slice(4,8) + '[' + Object.keys(c.properties).filter(k => c.properties[k]).join(',') + ']').join('  '));
     } catch (e) { log('List characteristics failed: ' + e.message); }
     await probeRefs(server);
+    try {
+      const ri = await server.getPrimaryService(REFINSVC);
+      refIn = await ri.getCharacteristic(U('31'));
+      log('Reference input (smooth movement) available');
+    } catch (e) { refIn = null; log('Reference input not available: ' + e.message); }
     await write(new Uint8Array([0xFE, 0]));
     status('Connected to ' + (dev.name || 'bed'), 'on');
     setEnabled(true);
@@ -292,9 +304,12 @@ async function probeRefs(server) {
   for (const [n, name] of Object.entries(REFS)) {
     try {
       const c = await ref.getCharacteristic(U(n));
+      if (n === '21') heightCh = c;
       c.addEventListener('characteristicvaluechanged', ev => {
         const d = ev.target.value;
-        if (d.byteLength >= 4) {
+        if (n === '21' && d.byteLength >= 4) {
+          log('HEIGHT ' + d.getUint16(0, true) + '  speed ' + d.getInt16(2, true) + '  [' + hex(d) + ']');
+        } else if (d.byteLength >= 4) {
           const raw = d.getUint32(0, true), ext = (raw & 0xFFFF) / 100, speed = (raw >> 20);
           log('POSITION ' + name + ': ' + ext.toFixed(2) + (speed ? '  moving' : '') + '  [' + hex(d) + ']');
         } else log('POSITION ' + name + ': [' + hex(d) + ']');
@@ -306,7 +321,7 @@ async function probeRefs(server) {
 }
 
 function onGone() {
-  sweeping = false;
+  sweeping = false; refIn = null; heightCh = null;
   endMove(false); ctrl = null; setEnabled(false); status('Disconnected');
 }
 $('conn').onclick = () => {
@@ -319,7 +334,28 @@ function showLift() {
   $('mat').style.transform = 'translateY(' + (-lift) + 'px)';
 }
 
+async function liftLoop(dir) {
+  await write(new Uint8Array([0xFE, 0]), true);
+  await write(stopFrame(), true);
+  let h = 0;
+  try { const v = await heightCh.readValue(); h = v.getUint16(0, true); } catch (e) { log('Height read failed: ' + e.message); }
+  const target = dir === 'up' ? Math.min(h + 3000, 0x7FFF) : Math.max(h - 3000, 0);
+  const data = new Uint8Array([target & 0xFF, target >> 8]);
+  log((dir === 'up' ? 'Raise' : 'Lower') + ' (smooth): height ' + h + ' -> target ' + target + ', refreshing every 400 ms');
+  let n = 0;
+  while (moving === dir) {
+    const elapsed = Date.now() - startT;
+    if (elapsed > MAX_MS) { $('moveTxt').textContent = 'Stopped: 20 s limit'; await endMove(true); return; }
+    $('timer').textContent = (elapsed / 1000).toFixed(1) + ' s';
+    lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 2.4 : -2.4))); showLift();
+    const t = Date.now();
+    await write(data, n++ > 0, refIn);
+    await new Promise(r => setTimeout(r, Math.max(0, 400 - (Date.now() - t))));
+  }
+}
+
 async function loop(dir) {
+  if (chan.value === 'lift' && refIn && heightCh && opt('liftmode') !== 'step') return liftLoop(dir);
   const op = CH[chan.value][dir === 'up' ? 1 : 0];
   const bytes = frame(op);
   const every = +opt('rep');
