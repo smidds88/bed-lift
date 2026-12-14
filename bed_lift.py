@@ -45,6 +45,7 @@ MAX_RUN = 20.0     # hard cap for any single movement, seconds
 
 # channel name -> (down opcode, up opcode)
 CHANNELS = {
+    "lift": (0x46, 0x47),   # desk-style command, as sent by the BP10BL remote
     "head": (0x02, 0x03),
     "feet": (0x04, 0x05),
     "base": (0x06, 0x07),
@@ -52,7 +53,7 @@ CHANNELS = {
     "back": (0x0A, 0x0B),
     "all":  (0x00, 0x01),   # 0x00 = "flat / all down"
 }
-DEFAULT_CHANNEL = "head"    # change after running `probe`
+DEFAULT_CHANNEL = "lift"
 
 
 def cmd(opcode):
