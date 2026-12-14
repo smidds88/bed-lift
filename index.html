@@ -77,6 +77,18 @@ button,select{font:inherit;color:inherit}
     Lower<small>hold</small>
   </button>
 </div>
+<style>
+.full{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.full button{min-height:64px;border-radius:18px;border:2px solid var(--go);background:var(--panel);color:var(--ink);font-weight:800;font-size:17px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+.full button svg{width:22px;height:22px;flex:none}
+.full button.held{background:var(--acc);border-color:var(--acc);color:#22192c}
+.full button:disabled{opacity:.35;cursor:not-allowed}
+#stop.live{background:var(--acc);color:#22192c}
+</style>
+<div class="full">
+  <button id="fullUp" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l7-7 7 7M5 19l7-7 7 7"/></svg>All the way up</button>
+  <button id="fullDown" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7 7-7M5 12l7 7 7-7"/></svg>All the way down</button>
+</div>
 <button id="stop" type="button">Stop</button>
 
 <style>
@@ -105,7 +117,8 @@ button,select{font:inherit;color:inherit}
     </select>
   </label>
   <p class="note">Not sure which channel is the lift? Connect, then give each one a short hold on Raise until the mattress lifts. The page remembers your choice.</p>
-  <p class="note">Movement only continues while you hold a button, and stops after 20 seconds regardless. Keep hands clear of the frame.</p>
+  <p class="note">Raise and Lower move only while held. All the way up and All the way down keep going on their own until the end is reached, so tap Stop (or any button) to halt them. Every movement stops after 20 seconds regardless. Keep hands clear of the frame.</p>
+  <button id="forget" type="button" style="background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;justify-self:start;min-height:44px;font-size:14px">Forget saved bed</button>
   <button id="any" type="button">Bed not in the list? Show all Bluetooth devices</button>
 </div>
 
@@ -198,7 +211,7 @@ function warn(head, body) {
   $('warn').style.display = 'block';
 }
 function setEnabled(on) {
-  upB.disabled = downB.disabled = !on;
+  upB.disabled = downB.disabled = $('fullUp').disabled = $('fullDown').disabled = !on;
   $('conn').textContent = on ? 'Disconnect' : 'Connect';
 }
 
@@ -251,15 +264,27 @@ if (!navigator.bluetooth) {
     "Open this page in Chrome on Android, or in the free Bluefy browser on iPhone (Safari can't talk to Bluetooth devices). On a computer, Chrome or Edge work.");
 }
 
+function save(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
 async function connect(all) {
   if (!navigator.bluetooth) return;
   try {
     status('Choose your bed…', 'busy');
-    dev = await navigator.bluetooth.requestDevice(all
+    const picked = await navigator.bluetooth.requestDevice(all
       ? {acceptAllDevices: true, optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]}
       : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]});
-    dev.addEventListener('gattserverdisconnected', onGone);
-    status('Connecting…', 'busy');
+    await connectTo(picked);
+  } catch (e) { connectError(e); }
+}
+
+let wantConnected = false, connecting = false;
+async function connectTo(d, silent) {
+  if (connecting) return;
+  connecting = true;
+  try {
+    if (dev !== d) { if (dev) dev.removeEventListener('gattserverdisconnected', onGone); dev = d; dev.addEventListener('gattserverdisconnected', onGone); }
+    status('Connecting to ' + (dev.name || 'bed') + '…', 'busy');
     const server = await dev.gatt.connect();
     const svc = await server.getPrimaryService(SVC);
     ctrl = await svc.getCharacteristic(CTRL);
@@ -278,7 +303,15 @@ async function connect(all) {
     await write(new Uint8Array([0xFE, 0]));
     status('Connected to ' + (dev.name || 'bed'), 'on');
     setEnabled(true);
+    wantConnected = true;
+    save('bedlift-dev-id', dev.id); save('bedlift-dev-name', dev.name || '');
   } catch (e) {
+    if (silent) { status('Saved bed not reachable. Tap Connect.'); log('Auto-connect failed: ' + e.message); ctrl = null; setEnabled(false); }
+    else throw e;
+  } finally { connecting = false; }
+}
+
+function connectError(e) {
     ctrl = null; setEnabled(false);
     if (e.name === 'NotFoundError') { status('Not connected'); return; }
     if (e.name === 'SecurityError' || /permission|policy|allowed/i.test(e.message)) {
@@ -288,7 +321,6 @@ async function connect(all) {
     } else {
       status('Could not connect: ' + e.message);
     }
-  }
 }
 async function probeRefs(server) {
   let ref;
@@ -320,12 +352,29 @@ async function probeRefs(server) {
   }
 }
 
+async function autoConnect() {
+  if (!navigator.bluetooth || !navigator.bluetooth.getDevices || (ctrl && dev && dev.gatt.connected)) return;
+  const id = load('bedlift-dev-id'), name = load('bedlift-dev-name');
+  if (!id && !name) return;
+  let list = [];
+  try { list = await navigator.bluetooth.getDevices(); } catch (e) { log('Saved devices unavailable: ' + e.message); return; }
+  const d = list.find(x => x.id === id) || list.find(x => name && x.name === name);
+  if (!d) { log('Saved bed not in this browser\'s remembered devices'); return; }
+  log('Reconnecting to saved bed ' + (d.name || d.id));
+  await connectTo(d, true);
+}
+$('forget').onclick = async () => {
+  save('bedlift-dev-id', null); save('bedlift-dev-name', null); wantConnected = false;
+  try { if (dev && dev.forget) await dev.forget(); else if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch (e) {}
+  status('Saved bed forgotten. Tap Connect to choose again.');
+};
+
 function onGone() {
   sweeping = false; refIn = null; heightCh = null;
   endMove(false); ctrl = null; setEnabled(false); status('Disconnected');
 }
 $('conn').onclick = () => {
-  if (ctrl && dev && dev.gatt.connected) { endMove(true).then(() => dev.gatt.disconnect()); }
+  if (ctrl && dev && dev.gatt.connected) { wantConnected = false; endMove(true).then(() => dev.gatt.disconnect()); }
   else connect(false);
 };
 $('any').onclick = () => connect(true);
@@ -372,7 +421,44 @@ async function loop(dir) {
   }
 }
 
+async function fullMove(dir) {
+  if (!ctrl) return;
+  if (moving) { await endMove(true); return; }
+  if (!refIn || !heightCh) { status('All the way needs the Lift channel in smooth mode'); return; }
+  const btn = $(dir === 'up' ? 'fullUp' : 'fullDown');
+  moving = 'full' + dir; startT = Date.now();
+  btn.classList.add('held'); $('stop').classList.add('live');
+  $('moveTxt').textContent = dir === 'up' ? 'Going all the way up…' : 'Going all the way down…';
+  await write(new Uint8Array([0xFE, 0]), true);
+  await write(stopFrame(), true);
+  let h = 0;
+  try { h = (await heightCh.readValue()).getUint16(0, true); } catch (e) {}
+  const target = dir === 'up' ? 0x7FFE : 0;
+  const data = new Uint8Array([target & 0xFF, target >> 8]);
+  log('All the way ' + dir + ': from height ' + h + ' to target ' + target);
+  let still = 0, last = h, n = 0;
+  while (moving === 'full' + dir) {
+    const elapsed = Date.now() - startT;
+    if (elapsed > MAX_MS) { $('moveTxt').textContent = 'Stopped: 20 s limit'; break; }
+    $('timer').textContent = (elapsed / 1000).toFixed(1) + ' s';
+    await write(data, n++ > 0, refIn);
+    await new Promise(r => setTimeout(r, 400));
+    let hh = last, sp = 1;
+    try { const v = await heightCh.readValue(); hh = v.getUint16(0, true); sp = v.byteLength >= 4 ? v.getInt16(2, true) : (hh !== last ? 1 : 0); } catch (e) {}
+    lift = Math.max(0, Math.min(30, lift + (dir === 'up' ? 2.4 : -2.4))); showLift();
+    still = (sp === 0 && hh === last) ? still + 1 : 0;
+    last = hh;
+    if (elapsed > 1200 && still >= 2) { log('Reached the end at height ' + hh); $('moveTxt').textContent = dir === 'up' ? 'All the way up' : 'All the way down'; break; }
+  }
+  const finished = moving === 'full' + dir;
+  if (finished) { moving = null; await write(stopFrame()); await write(stopFrame(), true); $('timer').textContent = ''; }
+  btn.classList.remove('held'); $('stop').classList.remove('live');
+}
+$('fullUp').onclick = () => fullMove('up');
+$('fullDown').onclick = () => fullMove('down');
+
 function startMove(dir, btn) {
+  if (moving && moving.startsWith('full')) { endMove(true); return; }
   if (!ctrl || moving) return;
   moving = dir; startT = Date.now();
   btn.classList.add('held');
@@ -384,7 +470,8 @@ function startMove(dir, btn) {
 async function endMove(send) {
   const was = moving;
   moving = null;
-  upB.classList.remove('held'); downB.classList.remove('held');
+  for (const b of [upB, downB, $('fullUp'), $('fullDown')]) b.classList.remove('held');
+  $('stop').classList.remove('live');
   if (was) { $('moveTxt').textContent = 'Stopped'; $('timer').textContent = ''; }
   if (send !== false && ctrl) { await write(stopFrame()); await write(stopFrame(), true); }
 }
@@ -437,7 +524,8 @@ $('swMoved').onclick = () => {
   log(msg);
   write(stopFrame()); write(stopFrame(), true);
 };
-document.addEventListener('visibilitychange', () => { if (document.hidden) { sweeping = false; endMove(true); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { sweeping = false; endMove(true); } else if (!(ctrl && dev && dev.gatt.connected)) autoConnect(); });
+autoConnect();
 window.addEventListener('blur', () => endMove(true));
 window.addEventListener('pagehide', () => endMove(true));
 }
