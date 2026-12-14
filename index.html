@@ -104,19 +104,6 @@ button,select{font:inherit;color:inherit}
 <div id="warn"><b id="warnHead">This browser can't use Bluetooth</b><p id="warnBody"></p></div>
 
 <div class="set">
-  <label for="chan">Lift motor channel
-    <select id="chan">
-      <option value="lift">Lift (BP10 remote / desk-style)</option>
-      <option value="head">Head</option>
-      <option value="feet">Feet</option>
-      <option value="base">Base</option>
-      <option value="legs">Legs</option>
-      <option value="back">Back</option>
-      <option value="all">All motors</option>
-      <option value="td3">All motors (TD3 twin drive)</option>
-    </select>
-  </label>
-  <p class="note">Not sure which channel is the lift? Connect, then give each one a short hold on Raise until the mattress lifts. The page remembers your choice.</p>
   <p class="note">Raise and Lower move only while held. All the way up and All the way down keep going on their own until the end is reached, so tap Stop (or any button) to halt them. Every movement stops after 20 seconds regardless. Keep hands clear of the frame.</p>
   <button id="forget" type="button" style="background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;justify-self:start;min-height:44px;font-size:14px">Forget saved bed</button>
   <button id="any" type="button">Bed not in the list? Show all Bluetooth devices</button>
@@ -174,6 +161,7 @@ details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line
       <button id="swStop" type="button" disabled>Stop sweep</button>
     </div>
   </div>
+  <p class="note" id="bedInfo"></p>
   <pre id="log" aria-live="polite"></pre>
   <div class="btns"><button id="copyLog" type="button">Copy log</button><button id="clearLog" type="button">Clear</button></div>
 </details>
@@ -185,6 +173,7 @@ details.diag{margin-top:22px;background:var(--panel);border:1px solid var(--line
 const SVC = '99fa0001-338a-1024-8a49-009c0215f78a';
 const CTRL = '99fa0002-338a-1024-8a49-009c0215f78a';
 const NOTE = '99fa0003-338a-1024-8a49-009c0215f78a';
+const BED_NAME = 'BLE2LIN 2675';   // this bed's adapter
 const CH = {lift:[0x46,0x47],head:[2,3],feet:[4,5],base:[6,7],legs:[8,9],back:[10,11],all:[0,1],td3:[0x34,0x37]};
 const U = n => '99fa00' + n + '-338a-1024-8a49-009c0215f78a';
 const REFSVC = U('20'), CFGSVC = U('10'), REFINSVC = U('30');
@@ -195,11 +184,9 @@ const MAX_MS = 20000;
 const opt = id => $(id).value;
 const hex = b => Array.from(new Uint8Array(b.buffer ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : b)).map(x => x.toString(16).padStart(2,'0')).join(' ');
 
-const upB = $('up'), downB = $('down'), chan = $('chan');
+const upB = $('up'), downB = $('down'), chan = {value: 'lift'};
 let dev = null, ctrl = null, moving = null, startT = 0, timerId = 0, queue = Promise.resolve(), lift = 0;
 
-try { const c = localStorage.getItem('bedlift-chan'); if (c && CH[c]) chan.value = c; } catch (e) {}
-chan.onchange = () => { try { localStorage.setItem('bedlift-chan', chan.value); } catch (e) {} };
 
 function status(text, cls) {
   $('status').textContent = text;
@@ -273,7 +260,7 @@ async function connect(all) {
     status('Choose your bed…', 'busy');
     const picked = await navigator.bluetooth.requestDevice(all
       ? {acceptAllDevices: true, optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]}
-      : {filters: [{services: [SVC]}, {namePrefix: 'BLE2LIN'}, {namePrefix: 'Bed'}, {namePrefix: 'BED'}, {namePrefix: 'LINAK'}], optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]});
+      : {filters: [{name: BED_NAME}], optionalServices: [SVC, REFSVC, CFGSVC, REFINSVC]});
     await connectTo(picked);
   } catch (e) { connectError(e); }
 }
@@ -305,6 +292,7 @@ async function connectTo(d, silent) {
     setEnabled(true);
     wantConnected = true;
     save('bedlift-dev-id', dev.id); save('bedlift-dev-name', dev.name || '');
+    showBedInfo();
   } catch (e) {
     if (silent) { status('Saved bed not reachable. Tap Connect.'); log('Auto-connect failed: ' + e.message); ctrl = null; setEnabled(false); }
     else throw e;
@@ -352,6 +340,12 @@ async function probeRefs(server) {
   }
 }
 
+function showBedInfo() {
+  const gd = !!(navigator.bluetooth && navigator.bluetooth.getDevices);
+  $('bedInfo').textContent = 'Bed: ' + (dev ? (dev.name || '(no name)') + '  id ' + dev.id : 'not connected') +
+    '. Picker shows only: ' + BED_NAME + '. Browser can reconnect without the picker: ' + (gd ? 'yes' : 'no');
+  log('Connected bed name: ' + (dev ? dev.name : '-') + ', id: ' + (dev ? dev.id : '-') + ', getDevices supported: ' + gd);
+}
 async function autoConnect() {
   if (!navigator.bluetooth || !navigator.bluetooth.getDevices || (ctrl && dev && dev.gatt.connected)) return;
   const id = load('bedlift-dev-id'), name = load('bedlift-dev-name');
@@ -525,6 +519,7 @@ $('swMoved').onclick = () => {
   write(stopFrame()); write(stopFrame(), true);
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { sweeping = false; endMove(true); } else if (!(ctrl && dev && dev.gatt.connected)) autoConnect(); });
+showBedInfo();
 autoConnect();
 window.addEventListener('blur', () => endMove(true));
 window.addEventListener('pagehide', () => endMove(true));
